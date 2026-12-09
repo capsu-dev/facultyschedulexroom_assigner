@@ -2,6 +2,8 @@
 ///
 /// ```dart
 /// final sch = FacultyScheduler(
+///   context: SchedulerContext(semester: '1st Semester', academicYear: '2026-2027',
+///       campus: 'Main Campus', department: 'Engineering'), // all optional
 ///   faculty: [
 ///     Faculty('Lemuel Diergos', priorityRoom: 'T43', subjects: [
 ///       Subject('ELX322', 'Industrial Robotics', lecture: 3, laboratory: 3),
@@ -66,7 +68,8 @@ class Faculty {
   final String? priorityRoom;
   final List<Subject> subjects;
   final List<TimeRange>? availableTimes;
-  Faculty(this.name, {this.priorityRoom, this.subjects = const [], this.availableTimes});
+  final String? department;
+  Faculty(this.name, {this.priorityRoom, this.subjects = const [], this.availableTimes, this.department});
   double get totalHours => subjects.fold(0.0, (a, s) => a + s.lecture + s.laboratory);
 }
 
@@ -75,7 +78,8 @@ class Room {
   final int? capacity;
   final bool available;
   final List<TimeRange>? availableTimes;
-  Room(this.name, {this.type = 'Regular Classroom', this.capacity, this.available = true, this.availableTimes});
+  final String? campus;
+  Room(this.name, {this.type = 'Regular Classroom', this.capacity, this.available = true, this.availableTimes, this.campus});
   bool get isLab => RegExp('laborator', caseSensitive: false).hasMatch(type);
 }
 
@@ -126,6 +130,14 @@ class SchedulerSettings {
             ];
 }
 
+/// Term and organisation info echoed in results and CSV.
+/// If [campus] is set, rooms of another campus are ignored; if [department] is set, faculty of another department are ignored
+/// (rooms/faculty with no campus/department are always kept).
+class SchedulerContext {
+  final String semester, academicYear, campus, department;
+  const SchedulerContext({this.semester = '', this.academicYear = '', this.campus = '', this.department = ''});
+}
+
 class ScheduleEntry {
   final int id;
   final String faculty, code, name, kind, day, room; // kind: 'Lecture' | 'Laboratory'
@@ -174,7 +186,8 @@ class ScheduleResult {
   final List<Unscheduled> unscheduled;
   final List<Conflict> conflicts;
   final ScheduleSummary summary;
-  const ScheduleResult(this.schedule, this.unscheduled, this.conflicts, this.summary);
+  final SchedulerContext context;
+  const ScheduleResult(this.schedule, this.unscheduled, this.conflicts, this.summary, this.context);
 }
 
 class UpdateResult {
@@ -210,11 +223,18 @@ class FacultyScheduler {
   final List<Faculty> faculty;
   final List<Room> rooms;
   final SchedulerSettings settings;
+  final SchedulerContext context;
   List<ScheduleEntry> _s = [];
   List<Unscheduled> _u = [];
 
-  FacultyScheduler({required this.faculty, required this.rooms, SchedulerSettings? settings})
-      : settings = settings ?? SchedulerSettings();
+  FacultyScheduler({required List<Faculty> faculty, required List<Room> rooms, SchedulerSettings? settings, SchedulerContext? context})
+      : context = context ?? const SchedulerContext(),
+        settings = settings ?? SchedulerSettings(),
+        faculty = faculty.where((f) => _matches(f.department, context?.department)).toList(),
+        rooms = rooms.where((r) => _matches(r.campus, context?.campus)).toList();
+
+  static bool _matches(String? item, String? wanted) =>
+      wanted == null || wanted.isEmpty || item == null || item.isEmpty || item.trim().toLowerCase() == wanted.trim().toLowerCase();
 
   List<ScheduleEntry> get schedule => List.unmodifiable(_s);
   List<Unscheduled> get unscheduled => List.unmodifiable(_u);
@@ -371,7 +391,7 @@ class FacultyScheduler {
     final total = faculty.fold<int>(0, (a, f) => a + f.subjects.length);
     final summary = ScheduleSummary(total - bad.length, bad.length, hr('Lecture'), hr('Laboratory'),
         ov.values.fold(0.0, (a, b) => a + b), ov, conflicts.length, used.toList());
-    return ScheduleResult(schedule, unscheduled, conflicts, summary);
+    return ScheduleResult(schedule, unscheduled, conflicts, summary, context);
   }
 
   // ---------- validation ----------
@@ -502,9 +522,9 @@ class FacultyScheduler {
   /// CSV text; open in Excel or share with the share_plus package.
   String toCsv() {
     String q(Object v) => '"${v.toString().replaceAll('"', '""')}"';
-    final rows = ['Faculty,Code,Subject,Type,Day,Start,End,Room,Overload'];
+    final rows = ['Faculty,Code,Subject,Type,Day,Start,End,Room,Overload,Semester,Academic Year,Campus,Department'];
     for (final e in master()) {
-      rows.add([e.faculty, e.code, e.name, e.kind, e.day, e.start, e.end, e.room, e.overload ? 'Yes' : 'No'].map(q).join(','));
+      rows.add([e.faculty, e.code, e.name, e.kind, e.day, e.start, e.end, e.room, e.overload ? 'Yes' : 'No', context.semester, context.academicYear, context.campus, context.department].map(q).join(','));
     }
     return rows.join('\n');
   }
